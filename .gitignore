@@ -1,0 +1,9 @@
+__pycache__/
+*.pyc
+.DS_Store
+.venv/
+dist/
+*.docx
+*.pdf
+CUSTOM*.DIC
+dictionaries/Azerbaijani-*.dic
