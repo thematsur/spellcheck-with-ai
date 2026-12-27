@@ -16,6 +16,7 @@
 </p>
 
 <p align="center">
+  <img alt="Latest release" src="https://img.shields.io/github/v/release/thematsur/spellcheck-with-ai?style=flat-square">
   <img alt="Platform: macOS" src="https://img.shields.io/badge/platform-macOS-465668?style=flat-square">
   <img alt="Documents: DOCX and TXT" src="https://img.shields.io/badge/documents-DOCX%20%7C%20TXT-2869b0?style=flat-square">
   <img alt="Languages: 4" src="https://img.shields.io/badge/languages-AZ%20%7C%20RU%20%7C%20TR%20%7C%20EN-278071?style=flat-square">
@@ -32,20 +33,27 @@ It brings together dictionary-based spelling, OCR error detection, an editable d
 
 You can work locally with your dictionaries and documents. AI-assisted review is optional: generate an Excel report using an AI service of your choice, import the report into the application, and decide which suggestions to accept. **No built-in paid AI API subscription or API key is required.** External AI services may have their own costs and privacy policies.
 
+## What's new in 3.1.7
+
+- Simplified toolbar and six organized menus; review mode selector, panel visibility controls and document zoom in the status bar.
+- Improved find/replace and persistent word-list filtering; duplicate entries removed from OCR audit reports.
+- Expanded bulk correction eligibility, with ambiguous or manually reviewed items preserved.
+- In-app update status, optional startup checks, and updated help in all four interface languages.
+
 ## Features
 
-| | Feature | What it does |
-| --- | --- | --- |
-| **01** | Offline spelling | Hunspell dictionaries plus custom word lists; suggestions, manual replacements, skip and add-to-dictionary actions. |
-| **02** | AI review | Import structured XLSX reports, highlight each issue in the book, and accept, reject, skip or manually revise it. |
-| **03** | OCR cleanup | Detect common recognition artifacts, punctuation problems, repeated words, mixed alphabets and invisible characters. |
-| **04** | Document editor | Edit DOCX and TXT directly, find and replace text, undo or redo changes, and save to the original file or a copy. |
-| **05** | Document structure | Review main text, headings, tables, footnotes, endnotes, headers and footers. Navigate with the table of contents. |
-| **06** | Batch review | Review several books in the same language, apply recurring spelling corrections across selected documents and save them individually or together. |
-| **07** | Original PDF | Attach the source PDF in a resizable upper pane and edit the text below; navigate or compare the original without altering the PDF. |
-| **08** | Review progress | Track decisions, filter unresolved or skipped items, and resume a previously reviewed document. |
-| **09** | Focused interface | Light/dark appearance, collapsible side panels, reading mode, zoom controls, keyboard shortcuts and multilingual menus. |
-| **10** | Updates | Check GitHub releases from the Help menu; download verified update packages and keep local backup copies. |
+| Feature | What it does |
+| --- | --- |
+| Offline spelling | Hunspell dictionaries plus custom word lists; suggestions, manual replacements, skip and add-to-dictionary actions. |
+| AI review | Import structured XLSX reports, highlight each issue in the book, and accept, reject, skip or manually revise it. |
+| OCR cleanup | Detect common recognition artifacts, punctuation problems, repeated words, mixed alphabets and invisible characters. |
+| Document editor | Edit DOCX and TXT directly, find and replace text, undo or redo changes, and save to the original file or a copy. |
+| Document structure | Review main text, headings, tables, footnotes, endnotes, headers and footers. Navigate with the table of contents. |
+| Batch review | Review several books in the same language, apply recurring spelling corrections across selected documents and save them individually or together. |
+| Original PDF | Attach the source PDF in a resizable upper pane and edit the text below; navigate or compare the original without altering the PDF. |
+| Review progress | Track decisions, filter unresolved or skipped items, and resume a previously reviewed document. |
+| Focused interface | Light/dark appearance, collapsible side panels, reading mode, zoom controls, keyboard shortcuts and multilingual menus. |
+| Updates | Check GitHub releases from the Help menu; download verified update packages and keep local backup copies. |
 
 ## Supported languages
 
@@ -76,7 +84,7 @@ A language-specific personal dictionary can be imported and exported. Azerbaijan
 > The downloadable **Update.zip** files in this repository are patches for an existing installation of SpellCheck with AI. They are **not standalone installers**. The automatically generated GitHub "Source code" archives are not installers either. Obtain the complete application package with its launcher, dependencies, dictionaries and documentation before applying updates.
 
 1. If the full package is already installed, open SpellCheck with AI.
-2. Choose **Help → Configure GitHub…**, and enter **thematsur/spellcheck-with-ai**.
+2. The official GitHub repository is preconfigured in 3.1.7. In older installations, choose **Help → Configure GitHub…** and enter **thematsur/spellcheck-with-ai**.
 3. Choose **Help → Check for updates**, then confirm the installation when a newer release is offered.
 4. Alternatively, download a trusted update ZIP from [Releases](https://github.com/thematsur/spellcheck-with-ai/releases) and use **Help → Install from ZIP…**.
 
@@ -86,7 +94,7 @@ Update manifests include a SHA-256 checksum for the downloaded package. The upda
 
 1. Open a DOCX or TXT document.
 2. In **Review → Document language**, choose the appropriate dictionary.
-3. Select **Spelling** to see suspicious words and their occurrence counts.
+3. Select **Spelling** in the right-hand review mode selector to see suspicious words and their occurrence counts.
 4. Click a word in the list or in the document to see it in context. Select a suggestion or type your own correction.
 5. Correct one or all relevant occurrences, skip a word, or add it to your custom dictionary. Accepted spelling replacements can also extend the custom dictionary if the replacement is not already recognized.
 6. Press **Command + S** to save to the original document.
@@ -110,7 +118,7 @@ The AI report workflow separates **error detection** from **editorial decisions*
 1. In the application, use **Help → Excel template** and **Help → Copy AI prompt**. The full package includes language-specific prompts and a universal prompt.
 2. Send your document, Excel template and prompt to the external AI service.
 3. Ask for a real XLSX file containing the required **REPORT** worksheet.
-4. Open the unchanged matching document in SpellCheck with AI. Choose **AI report → Import Excel…**, or use **Tools → Import AI report**.
+4. Open the unchanged matching document in SpellCheck with AI. Choose **AI report → Import Excel…**, or use **Review → Import AI report**.
 5. Read the issue in the document, then choose **Correct**, **Reject**, **Skip** or enter your own correction.
 
 ### Excel report format
@@ -147,6 +155,12 @@ This is a synthetic example. Use the exact text from the actual document, includ
 The currently selected issue uses a stronger background. The Unprocessed filter includes pending and skipped items; navigation remains within the chosen filter. View → AI highlights allows viewport-only, whole-document or current-issue highlighting.
 
 If no concrete recommendation is offered, the manual-review warning lets you press Enter to skip, edit the correction yourself or view the original PDF. When the last pending remark is processed, the application saves the book and review progress automatically. Skipped items remain available. Always verify important corrections before publication.
+
+### Bulk and sequential corrections
+
+Choose **Fix all safe suggestions** for a preview of technically verified, non-overlapping replacements. Version 3.1.7 also includes explicit grammar, consistency and other replacement recommendations when their original occurrence can still be uniquely verified. Manual review, fact checks, deletions and ambiguous matches remain for individual review. Command + Z undoes the batch. Technical matching does not guarantee linguistic correctness.
+
+Alternatively, choose **Auto-correct** to process recommendations sequentially at a selected interval. Pause at any time. Neither option makes additional AI API calls.
 
 ## Original PDF comparison
 
