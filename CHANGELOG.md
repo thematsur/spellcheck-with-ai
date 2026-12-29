@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.1.10 — AI report fragment recovery
+
+- Resolve repeated exact excerpts using explicit paragraph numbers only after independent unique contextual matches verify the numbering.
+- Recover clipped excerpts with verified context for manual review; exclude them from automatic and bulk corrections.
+- Show the original report location and identify clipped excerpts. Migrate saved report positions with a backup, retaining decisions and the selected row.
+- Preserve the large-book performance improvements from 3.1.9. No changes to document files or personal dictionaries during update.
+- 46 automated tests passed. macOS GUI validation still requires testing on the target Mac.
+
 ## 3.1.9 — Large-book performance
 
 - Reuse paragraph formatting tags and merge adjacent identical ranges; preserve original paragraph settings and headings.

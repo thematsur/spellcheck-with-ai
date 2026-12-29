@@ -65,6 +65,29 @@ def whole_range(doc,c,original):
  return not ((x and word_char(original[0]) and word_char(part[x-1])) or
              (y<len(part) and word_char(original[-1]) and word_char(part[y])))
 
+def partial_context_range(doc,c,row):
+ """A clipped excerpt may be reviewed manually, but only at its exact,
+ independently verified surrounding context. Never use it for bulk edits."""
+ if not isinstance(c,(list,tuple)) or len(c)!=3 or not all(isinstance(v,int) for v in c):return False
+ a,b,k=c;old=row.get('original','');ctx=row.get('context','')
+ if not old or ctx.count(old)!=1 or b-a!=len(old) or whole_range(doc,c,old):return False
+ j=k-1;starts=doc.starts();kinds=getattr(doc,'part_kinds',None)
+ if not 0<=j<len(starts) or row.get('document_part') not in ('unknown',kinds[j] if kinds is not None else 'body'):return False
+ p=doc.parts[j];x,y=a-starts[j],b-starts[j];inner=ctx.index(old)
+ pos=x-inner
+ if not 0<=x<y<=len(p) or pos<0 or p[pos:pos+len(ctx)]!=ctx:return False
+ # The context must actually include the omitted letters at each clipped
+ # word boundary, plus enough neighboring text to distinguish an excerpt.
+ if x and word_char(p[x-1]) and word_char(old[0]) and not inner:return False
+ if y<len(p) and word_char(old[-1]) and word_char(p[y]) and inner+len(old)==len(ctx):return False
+ return sum(ch.isalnum() for ch in ctx[:inner]+ctx[inner+len(old):])>=8
+
+def paragraph_number(row):
+ """Only explicit, one-based paragraph identifiers, never page/verse or
+ footnote numbers. The numbering still has to be calibrated to the DOCX."""
+ m=re.fullmatch(r'(?:абз\.?|абзац|paragraph|para\.?|abzas|paragraf)\s*[:№#]?\s*([1-9][0-9]*)',str(row.get('location','')).strip(),re.IGNORECASE)
+ return int(m[1]) if m and len(m[1])<=9 else None
+
 def _assign_groups(rows,proposals,occupied):
  """Assign one row to one occurrence. A tied group is assignable only
  when its rows prescribe the same edit and cover the available positions.
@@ -140,20 +163,53 @@ def locate_rows(doc,rows,decisions,keep_positions=False):
   r['anchor']=None;unbound.append(i)
  # All exact contextual evidence is considered before fallback, including
  # exact contexts of later rows in an out-of-order Excel file.
- exact_proposals=[];fallback=[]
+ # Numeric location is meaningful only when independent, unique exact
+ # excerpts prove that this report uses our paragraph numbering. A stale
+ # page number or an externally restructured book must not choose a repeat.
+ evidence=set();wrong=False
+ for r in rows:
+  n=paragraph_number(r)
+  if n is None or '#occ' in r['id']:continue
+  if sum(ch.isalnum() for ch in r['context'])-sum(ch.isalnum() for ch in r['original'])<8:continue
+  raw,_=get_context(r)
+  if len(raw)!=1:continue
+  if raw[0][2]!=n:wrong=True;break
+  evidence.add(n)
+ use_numbers=not wrong and len(evidence)>=3
+ numbered=[];numbered_cache={};exact_proposals=[];partial_proposals=[];fallback=[]
  for i in unbound:
   r=rows[i]
   if '#occ' in r['id']:
    if i in hints:fallback.append(i)
    continue
   raw,exact=get_context(r)
+  n=paragraph_number(r) if use_numbers else None
+  if n is not None:
+   key=(r['context'],r['original'],r['document_part'],n)
+   if key not in numbered_cache:
+    numbered_cache[key]=tuple(c for c in raw if c[2]==n and (whole_range(doc,c,r['original']) or partial_context_range(doc,c,r)))
+   here=numbered_cache[key]
+   if len(here)==1 and (i not in hints or hints[i]==n):
+    numbered.append((i,here));continue
+   # Once numbering is verified, an exact excerpt only in a different
+   # paragraph, or several excerpts in the target, is not proof of the
+   # intended occurrence. Do not fall back to an arbitrary repeat.
+   if raw:continue
+   if not 1<=n<=len(starts) or not correct_part((0,0,n),r):continue
+   if i in hints and hints[i]!=n:continue
+   hints[i]=n
+   fallback.append(i);continue
   if exact:exact_proposals.append((i,exact))
+  elif len(raw)==1 and partial_context_range(doc,raw[0],r):
+   partial_proposals.append((i,raw))
   else:
    parts={c[2] for c in raw}
    if len(parts)==1:hints.setdefault(i,next(iter(parts)))
    fallback.append(i)
+ _assign_groups(rows,numbered,occupied)
  _assign_groups(rows,exact_proposals,occupied)
- for i,_ in exact_proposals:
+ _assign_groups(rows,partial_proposals,occupied)
+ for i,_ in numbered+exact_proposals+partial_proposals:
   c=rows[i].get('anchor')
   if c:add_location(rows[i],c)
  # A row that already has an exact context but could not be assigned
@@ -204,7 +260,7 @@ def restore_rows(doc,stored,same):
  decisions=dict(stored.get('decisions',{}))
  cursor=stored.get('index',0)
  selected=rows[cursor]['id'] if isinstance(cursor,int) and 0<=cursor<len(rows) else None
- if same and stored.get('anchor_version',0)>=3:
+ if same and stored.get('anchor_version',0)>=4:
   # A current session is already in stable book order.
   return rows,decisions,cursor if selected is not None else 0
  locate_rows(doc,rows,decisions,keep_positions=same)
@@ -215,7 +271,7 @@ def restore_rows(doc,stored,same):
 
 def anchored_match(doc,row):
  c=row.get('anchor')
- if whole_range(doc,c,row['original']):return [tuple(c)]
+ if whole_range(doc,c,row['original']) or partial_context_range(doc,c,row):return [tuple(c)]
  return []
 
 def shift_rows(rows,a,b,old,new,doc,decisions):
@@ -279,7 +335,7 @@ def anchor_text(row, decisions):
 
 def display_anchor(doc,row,decisions):
  c=row.get('anchor'); expected=anchor_text(row,decisions)
- if c and expected and 0<=c[0]<c[1] and c[1]-c[0]==len(expected) and doc.slice_text(c[0],c[1])==expected and (row_status(row,decisions) not in ('pending','skipped') or whole_range(doc,c,expected)):
+ if c and expected and 0<=c[0]<c[1] and c[1]-c[0]==len(expected) and doc.slice_text(c[0],c[1])==expected and (row_status(row,decisions) not in ('pending','skipped') or anchored_match(doc,row)):
   return (c[0],c[1])
  return None
 
@@ -363,6 +419,7 @@ def auto_decision(doc,row,decisions):
  if row_status(row,decisions)!='pending':return None,'Пауза: ошибка исправления.'
  if row.get('action')=='review':return 'skipped',None
  if not anchored_match(doc,row):return None,'Пауза: фрагмент не найден или изменён.'
+ if not whole_range(doc,row.get('anchor'),row['original']):return None,'Пауза: проверьте замену.'
  action=row.get('action');v=row.get('replacement')
  if action not in ('replace','delete') or not isinstance(v,str) or '\n' in v or '\r' in v or v==row.get('original') or (action=='delete' and v) or (action=='replace' and not v):
   return None,'Пауза: проверьте замену.'

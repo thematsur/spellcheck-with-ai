@@ -135,7 +135,7 @@ This is a synthetic example. Use the exact text from the actual document, includ
 - **document_part:** body, heading, footnote, endnote, table, header, footer, unknown.
 - **action:** replace, delete, review.
 - Use a unique ID per row. For delete or review, leave replacement empty. Use review when uncertain.
-- Leave location blank if it cannot be verified. Do not include formulas, merged cells, extra columns or duplicate recommendations.
+- Use an explicit one-based paragraph number (for example, `paragraph 1659`) only when it is verified against the same DOCX text. Version 3.1.10 uses such numbers to distinguish repeated excerpts only after independently checking the numbering against multiple unique contexts. Clipped excerpts with verified context can be reviewed manually, not auto-corrected. Previously imported reports are migrated with a progress backup and retain their decisions. Leave location blank if it cannot be verified. Do not include formulas, merged cells, extra columns or duplicate recommendations.
 
 ### Example prompt to copy into your AI service
 
@@ -217,11 +217,11 @@ Have a reproducible problem or a suggestion? Open a [GitHub issue](https://githu
 
 ## Source and licensing
 
-The current v3.1.9 source is licensed under [MIT](LICENSE), except independently licensed third-party materials and the legacy v3.1.7 source (included in the complete source ZIP), which is provided under AGPL v3. Version 3.1.8 replaced the optional PyMuPDF import; that change remains in this release. Existing personal dictionaries remain on the user's device; supplemental Azerbaijani word lists without confirmed redistribution rights are excluded from this public build.
+The current v3.1.10 source is licensed under [MIT](LICENSE), except independently licensed third-party materials and the legacy v3.1.7 source (included in the complete source ZIP), which is provided under AGPL v3. Version 3.1.8 replaced the optional PyMuPDF import; that change remains in this release. Existing personal dictionaries remain on the user's device; supplemental Azerbaijani word lists without confirmed redistribution rights are excluded from this public build.
 
 ### Build or run the development source on macOS
 
-Use Python 3 with Tk and a separately installed Hunspell library (MacPorts: `sudo port install hunspell`). Download and extract the [complete source ZIP](SpellCheck-with-AI-3.1.9-Source.zip). Run `python3 app.py` from the extracted source directory; the verified Azerbaijani and English base dictionaries are included. The PDF viewer uses CoreGraphics on macOS; install optional `pypdfium2` and `Pillow` in the same Python environment for PDFium-based preview and text indexing. On macOS, `bash Build-DMG.command` builds a local DMG. Please review the source, check dependency compatibility, and test on your Mac before relying on a development build. The named Update ZIP under GitHub Releases can be applied in the installed app.
+Use Python 3 with Tk and a separately installed Hunspell library (MacPorts: `sudo port install hunspell`). Download and extract the [complete source ZIP](SpellCheck-with-AI-3.1.10-Source.zip). Run `python3 app.py` from the extracted source directory; the verified Azerbaijani and English base dictionaries are included. The PDF viewer uses CoreGraphics on macOS; install optional `pypdfium2` and `Pillow` in the same Python environment for PDFium-based preview and text indexing. On macOS, `bash Build-DMG.command` builds a local DMG. Please review the source, check dependency compatibility, and test on your Mac before relying on a development build. The named Update ZIP under GitHub Releases can be applied in the installed app.
 
 Run the public tests with `python3 -m unittest discover -s tests`. Private test fixtures are not included.
 

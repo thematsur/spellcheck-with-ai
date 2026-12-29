@@ -804,7 +804,7 @@ class Document:
   if p.resolve()==self.path.resolve():
    self.__init__(p)
 def main(instance=None):
- root=tk.Tk(className='SpellCheckWithAI'); root.title('SpellCheck with AI 3.1.9'); root.geometry('1150x760'); root.minsize(850,560)
+ root=tk.Tk(className='SpellCheckWithAI'); root.title('SpellCheck with AI 3.1.10'); root.geometry('1150x760'); root.minsize(850,560)
  def callback_error(exc,val,tb):
   import traceback
   try:
@@ -1812,7 +1812,7 @@ def main(instance=None):
   if report_deciding:return 'break'
   stop_autoplay()
   if confirm_close():
-   store();pdf_close(); doc=None; report=None;check_incomplete=False;mode.set('spell');report_layout(); dirty=False; history.clear(); redo_history.clear(); ignored.clear(); skipped.clear(); render(); hits.clear(); tree.delete(*tree.get_children()); word.set(''); replacement.set(''); occurrence.set(''); suggestions.delete(0,'end'); status.set(tr('Откройте документ для проверки')); root.title('SpellCheck with AI 3.1.9')
+   store();pdf_close(); doc=None; report=None;check_incomplete=False;mode.set('spell');report_layout(); dirty=False; history.clear(); redo_history.clear(); ignored.clear(); skipped.clear(); render(); hits.clear(); tree.delete(*tree.get_children()); word.set(''); replacement.set(''); occurrence.set(''); suggestions.delete(0,'end'); status.set(tr('Откройте документ для проверки')); root.title('SpellCheck with AI 3.1.10')
   return 'break'
  def export():
   p=filedialog.asksaveasfilename(initialfile=engine.path.name);
@@ -2053,7 +2053,7 @@ def main(instance=None):
     if not w.winfo_manager():w.pack(**{k:v for k,v in opts.items() if k!='in'})
  def report_persist():
   if not report or not doc:return
-  path=report['progress'];path.parent.mkdir(parents=True,exist_ok=True);tmp=path.with_suffix('.tmp');tmp.write_text(json.dumps({'anchor_version':3,'decisions':report['decisions'],'rows':report['rows'],'hash':hashlib.sha256(doc.text().encode()).hexdigest(),'index':report['index'],'filter':report_filter_key()},ensure_ascii=False));tmp.replace(path)
+  path=report['progress'];path.parent.mkdir(parents=True,exist_ok=True);tmp=path.with_suffix('.tmp');tmp.write_text(json.dumps({'anchor_version':4,'decisions':report['decisions'],'rows':report['rows'],'hash':hashlib.sha256(doc.text().encode()).hexdigest(),'index':report['index'],'filter':report_filter_key()},ensure_ascii=False));tmp.replace(path)
  # Report highlighting: viewport by default; no whole-document redraw on navigation.
  from report_import import HighlightIndex, display_anchor, row_status, filter_status as raw_filter_status, next_pending, next_review, next_filtered_review, review_counts, next_auto_pending, auto_decision, BulkPatch
  def report_filter_key():return next((k for k in FILTER_NAMES if tr(k)==report_filter.get()),'Все')
@@ -2205,7 +2205,7 @@ def main(instance=None):
  def report_show_impl(i,do_sync=True,reveal=True):
   if not report or not doc or not report['rows']:return
   if do_sync and sync() is False:return
-  from report_import import anchored_match
+  from report_import import anchored_match,partial_context_range
   if not isinstance(i,int) or not 0<=i<len(report['rows']):return
   r=report['rows'][i];st=row_status(r,report['decisions'])
   if not report_tree.exists(str(i)) or not filter_status(st,report_filter.get()):
@@ -2222,7 +2222,8 @@ def main(instance=None):
   report_val.set(r.get('applied_text',r['replacement']) if st=='accepted' else r['replacement'] if r['action']!='review' else r['original']);report['entry_default']=report_val.get()
   view.tag_remove('active','1.0','end');view.tag_remove('found','1.0','end')
   found=report_current_tag(r,reveal)
-  report_info.set(tr('{0} · {1} | {2}\nИсходный текст: {3}\nРекомендация: {4}\n{5}\n',labels.get(st, st),category_name(r['category']),part_name(r['document_part']),r['original'],r['replacement'] or (tr('Удалить') if r['action'] == 'delete' else tr('Ручная проверка')),r['reason'])+(tr('Фрагмент найден') if found else tr('Текст удалён') if st=='accepted' and r.get('applied_text')=='' else tr('Фрагмент не найден или изменён')))
+  note=(tr('Фрагмент обрезан — проверьте вручную') if st in ('pending','skipped') and found and partial_context_range(doc,r.get('anchor'),r) else tr('Фрагмент найден') if found else tr('Текст удалён') if st=='accepted' and r.get('applied_text')=='' else tr('Фрагмент не найден или изменён'))
+  report_info.set(tr('{0} · {1} | {2}\nИсходный текст: {3}\nРекомендация: {4}\n{5}\n',labels.get(st, st),category_name(r['category']),part_name(r['document_part']),r['original'],r['replacement'] or (tr('Удалить') if r['action'] == 'delete' else tr('Ручная проверка')),r['reason'])+note+('\n'+tr('Место в отчёте: {0}',r['location']) if r.get('location') else ''))
   counts=review_counts(report['rows'],report['decisions'])
   report_count.set(tr('{0}/{1} · Готово: {2} · Отложено: {3}',i + 1,len(report['rows']),counts['accepted'] + counts['rejected'],counts['skipped']))
   for action,btn in report_buttons.items():
@@ -2441,8 +2442,8 @@ def main(instance=None):
    # A one-time backup lets the user restore pre-migration progress.
    # Preserve every saved decision and ID, even from reports expanded
    # by earlier versions; don't re-import over corrections.
-   if not same or stored.get('anchor_version',0)<3:
-    backup=progress.with_name(progress.name+'.before-3.1.4')
+   if not same or stored.get('anchor_version',0)<4:
+    backup=progress.with_name(progress.name+'.before-3.1.10')
     if not backup.exists():
      try:
       tmp_backup=backup.with_suffix(backup.suffix+'.tmp');tmp_backup.write_bytes(progress.read_bytes());tmp_backup.replace(backup)
