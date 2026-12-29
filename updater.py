@@ -1,6 +1,6 @@
 """Local or trusted HTTPS release updates. Never extract arbitrary archive paths."""
 import hashlib, json, pathlib, re, shutil, tempfile, urllib.request, zipfile
-VERSION='3.1.8'
+VERSION='3.1.9'
 DEFAULT_URL='https://github.com/thematsur/spellcheck-with-ai/releases/latest/download/update.json'
 FILES=('app.py','report_import.py','updater.py','release.json')
 def version(v):

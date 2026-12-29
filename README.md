@@ -81,7 +81,7 @@ A language-specific personal dictionary can be imported and exported. Azerbaijan
 ### Installation and updates
 
 > [!IMPORTANT]
-AI review and spelling downloads under GitHub Releases through v3.1.7 are update patches, not standalone installers. The current **v3.1.8 source** is provided in this repository; the downloadable release is a separate packaging step. Existing users should continue using the current stable release until a verified new update is published.
+The named **Update ZIP** under GitHub Releases is an update for an existing installation, not a standalone installer. The named **Source ZIP** is the complete build tree for a fresh local build.
 
 1. If the full package is already installed, open SpellCheck with AI.
 2. The official GitHub repository is preconfigured in 3.1.7. In older installations, choose **Help → Configure GitHub…** and enter **thematsur/spellcheck-with-ai**.
@@ -197,6 +197,10 @@ Plain Enter in the editable document creates a new paragraph. Use Command + Retu
 - Personal books, reports and custom dictionaries are not included in the public update repository.
 - Local application data is kept under the user's Library/Application Support/AzeriSpellCheck directory. The original folder name is retained for continuity between releases.
 
+## Large books
+
+Version 3.1.9 opens the book first, reuses identical paragraph styles, and performs the initial spelling/OCR scan in a background worker. The progress bar shows scanning and highlighting. You can scroll and read while checking; editing is available once the check finishes or you press **Stop check**. Press **Check** to restart a stopped scan. The book is not automatically modified.
+
 ## Releases and support
 
 See the [latest release](https://github.com/thematsur/spellcheck-with-ai/releases/latest) for the current version, update ZIP and release notes, or browse the [release history](https://github.com/thematsur/spellcheck-with-ai/releases).
@@ -213,11 +217,11 @@ Have a reproducible problem or a suggestion? Open a [GitHub issue](https://githu
 
 ## Source and licensing
 
-The current v3.1.8 source is licensed under [MIT](LICENSE), except independently licensed third-party materials and the legacy v3.1.7 source (included in the complete source ZIP), which is provided under AGPL v3. This revision removes the optional PyMuPDF import. Existing personal dictionaries remain on the user's device; supplemental Azerbaijani word lists without confirmed redistribution rights are excluded from this public build.
+The current v3.1.9 source is licensed under [MIT](LICENSE), except independently licensed third-party materials and the legacy v3.1.7 source (included in the complete source ZIP), which is provided under AGPL v3. Version 3.1.8 replaced the optional PyMuPDF import; that change remains in this release. Existing personal dictionaries remain on the user's device; supplemental Azerbaijani word lists without confirmed redistribution rights are excluded from this public build.
 
 ### Build or run the development source on macOS
 
-Use Python 3 with Tk and a separately installed Hunspell library (MacPorts: `sudo port install hunspell`). Download and extract the [complete source ZIP](SpellCheck-with-AI-3.1.8-Source.zip). Run `python3 app.py` from the extracted source directory; the verified Azerbaijani and English base dictionaries are included. The PDF viewer uses CoreGraphics on macOS; install optional `pypdfium2` and `Pillow` in the same Python environment for PDFium-based preview and text indexing. On macOS, `bash Build-DMG.command` builds a local DMG. Please review the source, check dependency compatibility, and test on your Mac before relying on a development build. The update package, once available under GitHub Releases, can also be applied in the installed app.
+Use Python 3 with Tk and a separately installed Hunspell library (MacPorts: `sudo port install hunspell`). Download and extract the [complete source ZIP](SpellCheck-with-AI-3.1.9-Source.zip). Run `python3 app.py` from the extracted source directory; the verified Azerbaijani and English base dictionaries are included. The PDF viewer uses CoreGraphics on macOS; install optional `pypdfium2` and `Pillow` in the same Python environment for PDFium-based preview and text indexing. On macOS, `bash Build-DMG.command` builds a local DMG. Please review the source, check dependency compatibility, and test on your Mac before relying on a development build. The named Update ZIP under GitHub Releases can be applied in the installed app.
 
 Run the public tests with `python3 -m unittest discover -s tests`. Private test fixtures are not included.
 

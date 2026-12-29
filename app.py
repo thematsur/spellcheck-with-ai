@@ -215,12 +215,13 @@ OCR_PATTERNS=[(r'(?<!\w)[A-ZƏİÖÜĞÇŞ]\.[A-ZƏİÖÜĞÇŞ][a-zəıöüğç
  (r' +[,.;:!?]',tr('Пробел перед знаком')),(r'[,;:]{2,}|[!?]{3,}',tr('Повтор знаков')),
  (r'(?<!\w)[A-Za-zƏəİıÖöÜüĞğÇçŞş][a-zəıöüğçşi]+[A-ZƏİÖÜĞÇŞ][a-zəıöüğçşi]+',tr('Слитные слова / регистр')),
  (r'(?<![\w(])[A-ZƏİÖÜĞÇŞ](?= [A-ZƏİÖÜĞÇŞ][a-zəıöüğçşi]{2,})',tr('Одиночная буква'))]
-def ocr_candidates(text):
+def ocr_candidates(text,lang=None):
+ lang=LANGUAGE if lang is None else lang
  found=[]
  extra=[(r' {2,}', tr('Лишние пробелы')),(r'(?i)\b([^\W\d_]+)[ \t]+\1\b',tr('Повтор слова')),(r'[\u200b\u200c\u200d\ufeff\u00ad]',tr('Невидимый символ')),(r'(?<!\w)(?=[A-Za-zƏəİıÖöÜüĞğÇçŞşА-Яа-яЁё]*[А-Яа-яЁё])(?=[A-Za-zƏəİıÖöÜüĞğÇçŞşА-Яа-яЁё]*[A-Za-zƏəİıÖöÜüĞğÇçŞş])[A-Za-zƏəİıÖöÜüĞğÇçŞşА-Яа-яЁё]+',tr('Смешение алфавитов'))]
  for pattern,label in OCR_PATTERNS+extra:
-  if LANGUAGE in ('en','ru') and label==tr('Одиночная буква'):continue
-  if LANGUAGE=='ru':pattern=pattern.replace('A-ZƏİÖÜĞÇŞ','A-ZƏİÖÜĞÇŞА-ЯЁ').replace('a-zəıöüğçşi','a-zəıöüğçşiа-яё').replace('A-Za-zƏəİıÖöÜüĞğÇçŞş','A-Za-zƏəİıÖöÜüĞğÇçŞşА-Яа-яЁё') if label!=tr('Смешение алфавитов') else pattern
+  if lang in ('en','ru') and label==tr('Одиночная буква'):continue
+  if lang=='ru':pattern=pattern.replace('A-ZƏİÖÜĞÇŞ','A-ZƏİÖÜĞÇŞА-ЯЁ').replace('a-zəıöüğçşi','a-zəıöüğçşiа-яё').replace('A-Za-zƏəİıÖöÜüĞğÇçŞş','A-Za-zƏəİıÖöÜüĞğÇçŞşА-Яа-яЁё') if label!=tr('Смешение алфавитов') else pattern
   for m in re.finditer(pattern,text):
    a,b=m.span(); w=m.group()
    found.append((a,b,w,label))
@@ -239,6 +240,67 @@ def ocr_suggestions(w):
  return [v] if v!=w else []
 def scan(text,correct):
  return [(m.start(),m.end(),m.group()) for m in TOKEN.finditer(text) if len(m.group())>1 and not correct(m.group())]
+def paragraph_style_groups(paras):
+ """Reuse identical Tk text tags and merge consecutive ranges of the same style."""
+ groups={}
+ for i,para in enumerate(paras,1):
+  pr=para.find(NS+'pPr')
+  if pr is None:continue
+  opts={};ind=pr.find(NS+'ind');jc=pr.find(NS+'jc')
+  if ind is not None:
+   def px(k):
+    try:return int(int(ind.get(NS+k,'0'))/15)
+    except ValueError:return 0
+   opts.update(lmargin1=max(0,px('left')+px('firstLine')-px('hanging')),lmargin2=max(0,px('left')),rmargin=max(0,px('right')))
+  if jc is not None and jc.get(NS+'val') in ('left','right','center'):opts['justify']=jc.get(NS+'val')
+  if not opts:continue
+  key=tuple(sorted(opts.items()));ranges=groups.setdefault(key,[])
+  if ranges and ranges[-1][1]==i:ranges[-1]=(ranges[-1][0],i+1)
+  else:ranges.append((i,i+1))
+ return [(dict(k),ranges) for k,ranges in groups.items()]
+
+def scan_index(text):
+ """Cheap direct Tk line/column indices for immutable BMP text.
+ Fallback to the historical +Nc expression where Tk's non-BMP counting varies."""
+ if any(ord(ch)>0xffff for ch in text):return lambda n:'1.0 + %dc'%n
+ starts=[0]+[m.end() for m in re.finditer(r'\n',text)]
+ def index(n):
+  line=bisect.bisect_right(starts,n)-1
+  return f'{line+1}.{n-starts[line]}'
+ return index
+
+def scan_snapshot(text,lang,active,ignored,skipped,cancel,progress=lambda n:None,engine_factory=Engine):
+ """A worker owns its own readonly Hunspell handle; never access Tk or mutate the book."""
+ if cancel.is_set():return None
+ engine=engine_factory(readonly=True,lang=lang)
+ cache=BoundedCache(60000);bad=[];total=0;size=max(1,len(text));progress(5)
+ for m in TOKEN.finditer(text):
+  total+=1
+  if total%256==0:
+   if cancel.is_set():return None
+   progress(5+int(65*m.start()/size))
+  w=m.group()
+  if len(w)<=1:continue
+  k=lower_for(w,lang)
+  if k not in cache:cache[k]=engine.correct(w)
+  if not cache[k]:bad.append((m.start(),m.end(),w))
+ if cancel.is_set():return None
+ progress(72)
+ ocr={(a,b,w):label for a,b,w,label in ocr_candidates(text,lang)}
+ if cancel.is_set():return None
+ visible={};counts=collections.Counter()
+ for tag,items in (('bad',bad),('ocr',ocr)):
+  rows=[]
+  for i,(a,b,w) in enumerate(items):
+   if i%256==0 and cancel.is_set():return None
+   k=lower_for(w,lang);prefix='ocr:' if tag=='ocr' else ''
+   if prefix+k in ignored or (a,prefix+w) in skipped:continue
+   rows.append((a,b,w))
+   if tag==active:counts[k]+=1
+  visible[tag]=rows
+ progress(80)
+ return total,ocr,visible,counts,cache
+
 def remap_hits(hits,edits):
  edits=sorted(edits); ends=[b for a,b,v in edits]; starts={a for a,b,v in edits}; sums=[0]
  for a,b,v in edits:sums.append(sums[-1]+len(v)-(b-a))
@@ -742,14 +804,14 @@ class Document:
   if p.resolve()==self.path.resolve():
    self.__init__(p)
 def main(instance=None):
- root=tk.Tk(className='SpellCheckWithAI'); root.title('SpellCheck with AI 3.1.8'); root.geometry('1150x760'); root.minsize(850,560)
+ root=tk.Tk(className='SpellCheckWithAI'); root.title('SpellCheck with AI 3.1.9'); root.geometry('1150x760'); root.minsize(850,560)
  def callback_error(exc,val,tb):
   import traceback
   try:
    USER.parent.mkdir(parents=True,exist_ok=True)
    with USER.with_name('errors.log').open('a',encoding='utf-8') as f:traceback.print_exception(exc,val,tb,file=f)
   except OSError:pass
-  try:stop_autoplay(tr('Пауза: ошибка исправления.'))
+  try:stop_autoplay(tr('Пауза: ошибка исправления.'));cancel_check(False)
   except (NameError,tk.TclError):pass
   messagebox.showerror(tr('Ошибка операции'),str(val),parent=root)
  root.report_callback_exception=callback_error
@@ -762,7 +824,7 @@ def main(instance=None):
  if not isinstance(sessions,dict):sessions={}
  sessions["ui_language"]=UI_LANGUAGE
  learned=sessions.setdefault("learned",{})
- pool=ReviewExecutor(max_workers=1); update_pool=ReviewExecutor(max_workers=1); local_suggest=threading.local(); suggest_job=None; closing=False; autoplay={"running":False,"timer":None,"processed":0,"button":None,"caption":None}
+ pool=ReviewExecutor(max_workers=1); update_pool=ReviewExecutor(max_workers=1); check_pool=ReviewExecutor(max_workers=1); local_suggest=threading.local(); suggest_job=None; closing=False; autoplay={"running":False,"timer":None,"processed":0,"button":None,"caption":None}
  def compute_suggestions(w,lang):
   if not hasattr(local_suggest,'engine') or local_suggest.engine.lang!=lang:local_suggest.engine=Engine(readonly=True,lang=lang)
   return local_suggest.engine.suggest(w)
@@ -787,6 +849,7 @@ def main(instance=None):
     widget.delete(0,'end');widget.insert('end',tr('Ошибка рекомендаций'));status.set(localized_error(exc));return
    display()
   root.after(40,poll_suggest)
+ check_task=None;check_incomplete=False
  ai_highlight_index=None; ai_rendered=None; ai_timer=None; ai_last_ms=0.0; ai_index_ms=0.0; ai_palette_dark=False
  report_navigating=False;report_deciding=False;review_busy=False;warning_open=False
  mode=tk.StringVar(value='spell' if sessions.get('check_mode')=='report' else sessions.get('check_mode','spell')); report=None; ocr_types={}; scope=tk.BooleanVar(value=False); occurrence=tk.StringVar(); status=tk.StringVar(); word=tk.StringVar(); replacement=tk.StringVar(); query=tk.StringVar(); repl=tk.StringVar(); case=tk.BooleanVar(); whole=tk.BooleanVar(value=True); zoom=tk.IntVar(value=max(50,min(200,int(sessions.get('zoom_percent',100)))));zoom_label=tk.StringVar(value=str(zoom.get())+'%')
@@ -1028,6 +1091,7 @@ def main(instance=None):
   tree.heading('count',text=tr('Повторы ↓') if sort_by_count else tr('Повторы'))
  def toggle_sort():
   nonlocal sort_by_count
+  if check_task is not None:return
   sort_by_count=not sort_by_count
   reorder()
  tree.heading('word',command=toggle_sort,text=tr('Слово ↑'))
@@ -1075,7 +1139,7 @@ def main(instance=None):
  def jump_chapter(event=None):
   i=chapter_combo.current()
   if i<0 or i>=len(chapter_lines):return
-  sync()
+  if check_task is None:sync()
   if i>=len(chapter_lines):return
   target=f'{chapter_lines[i]}.0'
   view.yview(target);view.mark_set('insert',target);view.focus_set();schedule_chapter()
@@ -1089,24 +1153,104 @@ def main(instance=None):
    if re.fullmatch(r'para\d+',tag):view.tag_delete(tag)
   view.insert('1.0',doc.text() if doc else ''); view.config(state='normal' if doc else 'disabled'); view.edit_modified(False); rendering=False
   if doc and doc.xml is not None:
-   for i,para in enumerate(doc.paras):
-    pr=para.find(NS+'pPr')
-    if pr is None:continue
-    opts={}; ind=pr.find(NS+'ind'); jc=pr.find(NS+'jc')
-    if ind is not None:
-     def px(k):
-      try:return int(int(ind.get(NS+k,'0'))/15)
-      except ValueError:return 0
-     opts.update(lmargin1=max(0,px('left')+px('firstLine')-px('hanging')),lmargin2=max(0,px('left')),rmargin=max(0,px('right')))
-    if jc is not None and jc.get(NS+'val') in ('left','right','center'):opts['justify']=jc.get(NS+'val')
-    if opts:
-     tag='para'+str(i); view.tag_config(tag,**opts); view.tag_add(tag,f'{i+1}.0',f'{i+2}.0')
+   for i,(opts,spans) in enumerate(paragraph_style_groups(doc.paras)):
+    tag='para'+str(i);view.tag_config(tag,**opts)
+    ranges=[idx for a,b in spans for idx in (f'{a}.0',f'{b}.0')]
+    for j in range(0,len(ranges),400):view.tag_add(tag,*ranges[j:j+400])
   rebuild_chapters()
  def active_tag():return 'ocr' if mode.get()=='ocr' else 'bad'
  def switch_mode():
-  stop_autoplay();sync();top=view.index('@0,0');report_layout();refresh();view.yview(top);sessions['check_mode']=mode.get();schedule_store()
- def refresh():
+  stop_autoplay();sync();top=view.index('@0,0');report_layout();start_check();view.yview(top);sessions['check_mode']=mode.get();schedule_store()
+ def clear_spell_results():
   nonlocal hits,current
+  hits=[];current=None;ocr_types.clear()
+  for tag in ('bad','ocr','active'):view.tag_remove(tag,'1.0','end')
+  tree.delete(*tree.get_children());kind.set('');word.set('');replacement.set('');occurrence.set('');suggestions.delete(0,'end')
+ def end_check(task,finished=False):
+  nonlocal check_task,check_incomplete
+  if check_task is not task:return False
+  check_task=None;check_incomplete=not finished
+  if task.get('timer') is not None:
+   try:root.after_cancel(task['timer'])
+   except tk.TclError:pass
+  task['timer']=None
+  if not finished:task['cancel'].set();task['future'].cancel();clear_spell_results()
+  check_panel.pack_forget();list_entry.configure(state='normal')
+  view.configure(state='normal' if doc else 'disabled')
+  return True
+ def cancel_check(show=True):
+  if check_task is not None and end_check(check_task):
+   if show:status.set(tr('Проверка остановлена. Запустите проверку заново.'))
+ def start_check(restore_hit=None,warning=''):
+  nonlocal check_task,check_incomplete
+  cancel_check(False)
+  if not doc or mode.get()=='report':refresh();return
+  clear_ai_tags();clear_spell_results()
+  text=doc.text();lang=LANGUAGE;active=active_tag()
+  task={'book':doc,'text':text,'lang':lang,'active':active,'progress':0,'cancel':threading.Event(),'timer':None}
+  check_task=task;check_incomplete=True
+  view.configure(state='disabled');list_entry.configure(state='disabled')
+  check_progress.set(0);check_caption.set(tr('Проверка текста: {0}%',0))
+  check_panel.pack(side='bottom',fill='x',before=pane)
+  status.set(tr('Книга открыта. Идёт проверка.'))
+  task['future']=check_pool.submit(scan_snapshot,text,lang,active,frozenset(ignored),frozenset(skipped),task['cancel'],lambda n:task.update(progress=n))
+  def valid():
+   return not closing and check_task is task and doc is task['book'] and LANGUAGE==lang and mode.get()!='report' and active_tag()==active
+  def schedule(fn,delay=10):
+   if valid():task['timer']=root.after(delay,fn)
+  def fail(exc):
+   if end_check(task):status.set(tr('Ошибка проверки')+': '+localized_error(exc))
+  def poll():
+   nonlocal hits,current,check_incomplete
+   task['timer']=None
+   if not valid():return
+   check_progress.set(task['progress']);check_caption.set(tr('Проверка текста: {0}%',task['progress']))
+   if not task['future'].done():schedule(poll,60);return
+   try:result=task['future'].result()
+   except Exception as exc:fail(exc);return
+   if result is None:cancel_check();return
+   total,ocr,visible,counts,checked_cache=result
+   # The editor has remained read-only; reject any stale result instead of painting wrong offsets.
+   if doc.text()!=text:cancel_check();return
+   index=scan_index(text);needle=lower(list_query.get())
+   rows=sorted((k for k in counts if needle in k),key=(lambda k:(-counts[k],az_key(k))) if sort_by_count else az_key)
+   tree.heading('word',text=tr('Слово') if sort_by_count else tr('Слово ↑'))
+   tree.heading('count',text=tr('Повторы ↓') if sort_by_count else tr('Повторы'))
+   def painting():
+    for tag,items in visible.items():
+     view.tag_remove(tag,'1.0','end')
+     for i in range(0,len(items),200):
+      ranges=[index(n) for h in items[i:i+200] for n in h[:2]]
+      view.tag_add(tag,*ranges);yield
+    for i in range(0,len(rows),100):
+     for k in rows[i:i+100]:tree.insert('','end',iid=k,values=(k,counts[k]))
+     yield
+   steps=sum((len(v)+199)//200 for v in visible.values())+(len(rows)+99)//100
+   gen=painting();done=0
+   def paint():
+    nonlocal done,hits,current,check_incomplete
+    task['timer']=None
+    if not valid():return
+    try:
+     next(gen);done+=1
+     percent=min(99,80+int(19*done/max(1,steps)))
+     check_progress.set(percent);check_caption.set(tr('Подсветка ошибок: {0}%',percent));schedule(paint,1)
+    except StopIteration:
+     if not valid():return
+     ocr_types.update(ocr);hits=sorted(visible[active]);cache.update(checked_cache)
+     dict_button.configure(state='disabled' if active=='ocr' else 'normal')
+     check_progress.set(100);end_check(task,True)
+     status.set(tr('Слов: {0} | Подозрительных: {1} | Вхождений: {2}',total,len(counts),len(hits)))
+     if warning:status.set(warning+' · '+status.get())
+     if restore_hit and restore_hit in hits:
+      top=view.yview()[0];select(restore_hit);view.yview_moveto(top)
+     schedule_store()
+    except Exception as exc:fail(exc)
+   schedule(paint,1)
+  schedule(poll,30)
+ def refresh():
+  nonlocal hits,current,check_incomplete
+  cancel_check(False);check_incomplete=False
   if mode.get()=='report':
    hits=[];current=None;view.tag_remove('bad','1.0','end');view.tag_remove('ocr','1.0','end');view.tag_remove('active','1.0','end');report_refresh();return
   clear_ai_tags()
@@ -1118,7 +1262,7 @@ def main(instance=None):
    if k not in cache:cache[k]=engine.correct(w)
    return cache[k]
   total=len(TOKEN.findall(doc.text()))
-  text=doc.text(); ocr_types.clear(); ocr_types.update({(a,b,w):label for a,b,w,label in ocr_candidates(text)})
+  text=doc.text();index=scan_index(text);ocr_types.clear();ocr_types.update({(a,b,w):label for a,b,w,label in ocr_candidates(text)})
   for tag,items in [('bad',scan(text,known)),('ocr',list(ocr_types))]:
    visible=[]
    for a,b,w in items:
@@ -1126,7 +1270,7 @@ def main(instance=None):
     if (('ocr:'+k if tag=='ocr' else k) in ignored) or (a,('ocr:'+w if tag=='ocr' else w)) in skipped:continue
     visible.append((a,b,w))
     if tag==active_tag():hits.append((a,b,w));counts[k]+=1
-   ranges=[ix(n) for h in visible for n in h[:2]]
+   ranges=[index(n) for h in visible for n in h[:2]]
    for i in range(0,len(ranges),400):view.tag_add(tag,*ranges[i:i+400])
   hits.sort()
   kind.set(''); dict_button.configure(state='disabled' if mode.get()=='ocr' else 'normal')
@@ -1172,6 +1316,7 @@ def main(instance=None):
   if hits:select(next((h for h in hits if current and h[0]>current[0]),hits[0]))
  def next_word(delta):
   nonlocal navigation
+  if check_task is not None:return
   sync();navigation='text'
   if not hits:return
   pos=current[0] if current in hits else int((view.count('1.0',view.index('@0,0'),'chars') or (0,))[0])
@@ -1213,7 +1358,7 @@ def main(instance=None):
   if len(history)>15:history.pop(0)
  def change(all_=False,skip=False,add=False):
   nonlocal dirty,hits,current
-  if mode.get()=='report':return
+  if mode.get()=='report' or check_task is not None:return
   sync()
   if current not in hits:
    selected=tree.selection()
@@ -1305,6 +1450,7 @@ def main(instance=None):
   else:status.set(tr('Текст изменён — проверка при сохранении или по команде'))
  def sync():
   nonlocal pending,dirty,manual_changed
+  cancel_check()
   if pending:root.after_cancel(pending); pending=None
   if not doc or (not manual_changed and not view.edit_modified()):return
   manual_changed=False;view.edit_modified(False)
@@ -1344,7 +1490,7 @@ def main(instance=None):
     if report_active_index() is not None:report_show(report['index'],False,False)
     else:report_empty()
    return
-  if mode.get()=='ocr':refresh();return
+  if check_incomplete or mode.get()=='ocr':refresh();return
   delta=len(val)-(b-a); lo=old.rfind('\n',0,a)+1; hi=old.find('\n',b); hi=len(old) if hi<0 else hi
   end=hi+delta; removed=[h for h in hits if lo<=h[0]<hi]; keys={lower(h[2]) for h in removed}
   hits=[(x+delta,y+delta,w) if x>=hi else (x,y,w) for x,y,w in hits if not lo<=x<hi]
@@ -1362,6 +1508,7 @@ def main(instance=None):
   widget=widget if widget is not None else root.focus_get()
   if not isinstance(widget,(tk.Text,tk.Entry,ttk.Entry)):return
   text=isinstance(widget,tk.Text)
+  if widget is view and action in ('Cut','Paste'):cancel_check()
   try:
    if action=='SelectAll':
     if text:widget.tag_add('sel','1.0','end-1c')
@@ -1557,7 +1704,7 @@ def main(instance=None):
  def store(strict=False):
   nonlocal store_timer
   if store_timer is not None:root.after_cancel(store_timer);store_timer=None
-  if doc and not dirty and not manual_changed and not view.edit_modified():
+  if doc and check_task is None and not dirty and not manual_changed and not view.edit_modified():
    sessions[str(doc.path.resolve())]={'hash':hashlib.sha256(doc.text().encode()).hexdigest(),'ignored':list(ignored),'skipped':list(skipped),'current':current,'scroll':view.yview()[0],'zoom':zoom.get(),'sort':sort_by_count,'report_source':str(report['source']) if report and report.get('source') else '','language':LANGUAGE}
   if report and doc and not dirty and not manual_changed and not view.edit_modified():report_persist()
   sessions['zoom_percent']=zoom.get()
@@ -1604,11 +1751,14 @@ def main(instance=None):
     except Exception as exc:lang_warning=str(exc)
    # A saved report is reopened only for the same book and existing Excel source.
    source=sessions.get(str(doc.path.resolve()),{}).get('report_source')
+   restore(False)
+   saved=sessions.get(str(doc.path.resolve()),{})
+   resume=tuple(saved.get('current') or ()) if saved.get('hash')==hashlib.sha256(doc.text().encode()).hexdigest() else None
+   warning=lang_warning+tr('; используется ')+LANG_NAMES[LANGUAGE] if lang_warning else ''
    if source and pathlib.Path(source).is_file():
-    restore(False)
-    if not ai_report(source,quiet=True):refresh()
-   else:restore()
-   if lang_warning:status.set(lang_warning+tr('; используется ')+LANG_NAMES[LANGUAGE])
+    if not ai_report(source,quiet=True):start_check(resume,warning)
+    elif warning:status.set(warning)
+   else:start_check(resume,warning)
   except Exception as e:messagebox.showerror(tr('Ошибка'),localized_error(e))
  def save(as_new=False,strict=False):
   nonlocal dirty
@@ -1633,9 +1783,9 @@ def main(instance=None):
  def shutdown(restart=False):
   nonlocal closing
   if closing:return
-  closing=True;stop_autoplay(repaint=False)
+  cancel_check(False);closing=True;stop_autoplay(repaint=False)
   pdf_close();pdf_state['cancel'].set();pdf_cache.clear()
-  for executor in (pool,update_pool,pdf_render_pool,pdf_search_pool):
+  for executor in (pool,update_pool,check_pool,pdf_render_pool,pdf_search_pool):
    executor.shutdown(wait=False,cancel_futures=True)
   # Stop timers, including pending UI callbacks, before destroying Tcl.
   try:
@@ -1658,11 +1808,11 @@ def main(instance=None):
    shutdown()
   return 'break' 
  def close_doc(event=None):
-  nonlocal doc,dirty,report
+  nonlocal doc,dirty,report,check_incomplete
   if report_deciding:return 'break'
   stop_autoplay()
   if confirm_close():
-   store();pdf_close(); doc=None; report=None;mode.set('spell');report_layout(); dirty=False; history.clear(); redo_history.clear(); ignored.clear(); skipped.clear(); render(); hits.clear(); tree.delete(*tree.get_children()); word.set(''); replacement.set(''); occurrence.set(''); suggestions.delete(0,'end'); status.set(tr('Откройте документ для проверки')); root.title('SpellCheck with AI 3.1.8')
+   store();pdf_close(); doc=None; report=None;check_incomplete=False;mode.set('spell');report_layout(); dirty=False; history.clear(); redo_history.clear(); ignored.clear(); skipped.clear(); render(); hits.clear(); tree.delete(*tree.get_children()); word.set(''); replacement.set(''); occurrence.set(''); suggestions.delete(0,'end'); status.set(tr('Откройте документ для проверки')); root.title('SpellCheck with AI 3.1.9')
   return 'break'
  def export():
   p=filedialog.asksaveasfilename(initialfile=engine.path.name);
@@ -1724,7 +1874,9 @@ def main(instance=None):
  section(tr('Правка'),[(tr('Найти и заменить'),show_search)])
  def reset_skips():
   ignored.clear(); skipped.clear(); refresh(); store()
- section(tr('Проверка'),[(tr('Проверить'),lambda:(sync(),refresh())),(tr('Сбросить пропущенные'),reset_skips)])
+ def manual_check():
+  if sync() is not False:start_check()
+ section(tr('Проверка'),[(tr('Проверить'),manual_check),(tr('Остановить проверку'),cancel_check),(tr('Сбросить пропущенные'),reset_skips)])
  menus[tr('Проверка')].add_checkbutton(label=tr('Автопроверка'),variable=auto)
  section(tr('Словари'),[(tr('Импорт CUSTOM.DIC'),imp),(tr('Экспорт CUSTOM.DIC'),export)])
  def apply_zoom(value,remember=True):
@@ -1761,7 +1913,7 @@ def main(instance=None):
  ttk.Button(wordnav,text=tr('След. ›'),width=7,command=lambda:(next_word(1),focus_review())).pack(side='right',fill='x',expand=True)
  bar.pack(fill='x',before=pane)
  toolbar={}
- for label,cmd in [(tr('Открыть'),openfile),(tr('Сохранить'),save),(tr('Найти и заменить'),show_search),('PDF',pdf_toggle)]:
+ for label,cmd in [(tr('Открыть'),openfile),(tr('Сохранить'),save),(tr('Проверить'),manual_check),(tr('Найти и заменить'),show_search),('PDF',pdf_toggle)]:
   btn=ttk.Button(bar,text=label,command=cmd);btn.pack(side='left',padx=3);toolbar[label]=btn
  layout_button=ttk.Menubutton(bar,text=tr('Вид'));layout_button.pack(side='right',padx=3)
  layout_menu=tk.Menu(layout_button,tearoff=False);layout_button.configure(menu=layout_menu)
@@ -1799,6 +1951,10 @@ def main(instance=None):
  root.after(350,restore_sashes)
  suggestions.bind('<<ListboxSelect>>',lambda e:choose_suggestion()); tree.bind('<<TreeviewSelect>>',pick); view.bind('<ButtonRelease-1>',click); view.bind('<<Modified>>',manual)
  statusbar=ttk.Frame(root,padding=(8,4));statusbar.pack(side='bottom',fill='x',before=pane); ttk.Button(statusbar,textvariable=zoom_label,width=5,command=lambda:apply_zoom(100)).pack(side='right',padx=(3,0)); ttk.Button(statusbar,text='+',width=2,command=lambda:scale(1)).pack(side='right'); ttk.Scale(statusbar,from_=50,to=200,variable=zoom,length=90,command=apply_zoom).pack(side='right'); ttk.Button(statusbar,text='−',width=2,command=lambda:scale(-1)).pack(side='right'); ttk.Label(statusbar,text=tr('Масштаб')).pack(side='right',padx=(8,4)); ttk.Label(statusbar,textvariable=status).pack(side='left',fill='x',expand=True); root.bind('<Command-o>',lambda e:openfile()); root.bind('<Command-s>',shortcut(save)); root.bind('<Command-z>',lambda e:undo()); root.bind('<Command-Shift-s>',lambda e:save(True)); root.bind('<Command-Shift-S>',lambda e:save(True)); root.bind('<Command-w>',close_doc); root.bind('<Command-q>',close_app); root.protocol('WM_DELETE_WINDOW',close_app)
+ check_panel=ttk.Frame(root,padding=(8,4));check_progress=tk.DoubleVar(value=0);check_caption=tk.StringVar()
+ ttk.Label(check_panel,textvariable=check_caption).pack(side='left',padx=(0,8))
+ ttk.Progressbar(check_panel,variable=check_progress,maximum=100,mode='determinate').pack(side='left',fill='x',expand=True,padx=4)
+ ttk.Button(check_panel,text=tr('Остановить проверку'),command=cancel_check).pack(side='right',padx=(8,0))
  try:root.createcommand('tk::mac::Quit',close_app)
  except tk.TclError:pass
  import sys
@@ -2577,9 +2733,11 @@ def main(instance=None):
   if p:
    with open(p,'w',encoding='utf-8-sig',newline='') as f:csv.writer(f).writerows(rows)
  def error_report():
+  if check_incomplete:return messagebox.showinfo(tr('Проверка'),tr('Сначала завершите проверку текста.'))
   sync()
   if doc:report_rows([[tr('Слово'),tr('Повторы')]]+list(collections.Counter(lower(h[2]) for h in hits).most_common()),'errors.csv')
  def stats():
+  if check_incomplete:return messagebox.showinfo(tr('Проверка'),tr('Сначала завершите проверку текста.'))
   sync()
   if doc:
    t=doc.text(); n=len(TOKEN.findall(t)); messagebox.showinfo(tr('Статистика'),tr('Слов: {0}\nАбзацев: {1}\nСимволов: {2}\nПодозрительных слов: {3}\nВхождений: {4}',n,len(doc.parts),len(t),len(set((lower(h[2]) for h in hits))),len(hits)))
@@ -2608,7 +2766,7 @@ def main(instance=None):
    a,b,_,_=rows[int(table.selection()[0])];view.tag_remove('found','1.0','end');view.tag_add('found',ix(a),ix(b));view.see(ix(a));root.lift()
   table.bind('<Double-1>',jump);ttk.Button(w,text=tr('Перейти к фрагменту'),command=jump).pack();ttk.Button(w,text=tr('Экспорт CSV'),command=lambda:report_rows([[tr('Тип'),tr('Фрагмент'),tr('Позиция')]]+[(k,x,a) for a,b,k,x in rows],'ocr.csv')).pack();install_keys(w)
  def filter_list(*_):
-  if mode.get()=='report':return
+  if mode.get()=='report' or check_task is not None:return
   needle=lower(list_query.get());counts=collections.Counter(lower(h[2]) for h in hits);tree.delete(*tree.get_children())
   for k,n in counts.items():
    if needle in k:tree.insert('','end',iid=k,values=(k,n))
@@ -2697,7 +2855,8 @@ def main(instance=None):
   candidate=Engine(lang=lang);engine=candidate;LANGUAGE=lang;language_var.set(lang);learned=sessions.setdefault('learned',{}) if lang=='az' else sessions.setdefault('learned_languages',{}).setdefault(lang,{})
   cache.clear();suggestcache.clear();ignored.clear();skipped.clear();history.clear();redo_history.clear()
   if refresh_now:
-   refresh();schedule_store();status.set(tr('Язык документа: ')+LANG_NAMES[lang])
+   start_check();schedule_store()
+   if not check_task:status.set(tr('Язык документа: ')+LANG_NAMES[lang])
  def select_language(lang):
   sync()
   try:switch_language(lang)
@@ -2794,7 +2953,7 @@ def main(instance=None):
  if auto_updates.get():root.after(1500,check_updates)
  def update_controls():
   if closing:return
-  for label in (tr('Сохранить'),tr('Найти и заменить'),'PDF'):
+  for label in (tr('Сохранить'),tr('Проверить'),tr('Найти и заменить'),'PDF'):
    toolbar[label].state(['!disabled'] if doc and not report_deciding else ['disabled'])
   if not report_deciding:
    for widget in (auto_button,bulk_button):widget.state(['!disabled'] if doc and report and mode.get()=='report' else ['disabled'])
@@ -2811,7 +2970,7 @@ def main(instance=None):
  try:root.mainloop()
  finally:
   if not closing:
-   for executor in (pool,update_pool,pdf_render_pool,pdf_search_pool):executor.shutdown(wait=False,cancel_futures=True)
+   for executor in (pool,update_pool,check_pool,pdf_render_pool,pdf_search_pool):executor.shutdown(wait=False,cancel_futures=True)
 
 def launch():
  instance=None
